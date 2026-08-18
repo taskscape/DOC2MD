@@ -408,8 +408,8 @@ New-Item -ItemType Directory -Path $libreOfficeDestination -Force | Out-Null
 $libreOfficeItems = Get-ChildItem -LiteralPath $libreOfficeSource -Force
 Copy-Item -LiteralPath $libreOfficeItems.FullName -Destination $libreOfficeDestination -Recurse -Force
 
-$stagedSoffice = Join-Path $libreOfficeDestination 'program\soffice.exe'
-Assert-File -Path $stagedSoffice -Description 'LibreOffice soffice.exe'
+$stagedSoffice = Join-Path $libreOfficeDestination 'program\soffice.com'
+Assert-File -Path $stagedSoffice -Description 'LibreOffice soffice.com'
 Invoke-CheckedCommand -Description 'Starting the staged LibreOffice runtime' -FilePath $stagedSoffice -ArgumentList @('--headless', '--version')
 
 Write-Host 'Staging the native Tesseract OCR runtime...' -ForegroundColor Cyan

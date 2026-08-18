@@ -121,7 +121,7 @@ begin
     RaiseException(Format('The bundled Python libraries failed their installation check (exit code %d).', [ResultCode]));
 
   if not Exec(
-    ExpandConstant('{app}\Resources\libreoffice\program\soffice.exe'),
+    ExpandConstant('{app}\Resources\libreoffice\program\soffice.com'),
     '--headless --version',
     ExpandConstant('{app}'),
     SW_HIDE,
