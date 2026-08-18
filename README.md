@@ -46,7 +46,7 @@ brew install --cask libreoffice
 ./installer/Build-MacInstaller.sh --version 1.0.0 --runtime osx-arm64
 ```
 
-Use `osx-x64` on an Intel Mac. The output is `artifacts/installer/DOC2MD-<version>-<runtime>.pkg`. It installs:
+The installer targets Apple Silicon. The output is `artifacts/installer/DOC2MD-<version>-<runtime>.pkg`. It installs:
 
 - `/Applications/DOC2MD.app`
 - `/usr/local/bin/doc2md`

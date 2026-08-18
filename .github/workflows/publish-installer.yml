@@ -74,8 +74,6 @@ jobs:
         include:
           - runtime: osx-arm64
             runner: macos-15
-          - runtime: osx-x64
-            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
@@ -128,11 +126,10 @@ jobs:
           sha256sum "$windows" > "$windows.sha256"
           cp "$windows" DOC2MD-win-x64-Setup.exe
           sha256sum DOC2MD-win-x64-Setup.exe > DOC2MD-win-x64-Setup.exe.sha256
-          for runtime in osx-arm64 osx-x64; do
-            package="DOC2MD-$version-$runtime.pkg"
-            cp "$package" "DOC2MD-$runtime.pkg"
-            sha256sum "DOC2MD-$runtime.pkg" > "DOC2MD-$runtime.pkg.sha256"
-          done
+          runtime="osx-arm64"
+          package="DOC2MD-$version-$runtime.pkg"
+          cp "$package" "DOC2MD-$runtime.pkg"
+          sha256sum "DOC2MD-$runtime.pkg" > "DOC2MD-$runtime.pkg.sha256"
       - name: Create or update release
         shell: bash
         env:

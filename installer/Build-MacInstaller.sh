@@ -46,7 +46,6 @@ host_architecture="$(uname -m)"
 if [[ -z "$runtime" ]]; then
   case "$host_architecture" in
     arm64) runtime="osx-arm64" ;;
-    x86_64) runtime="osx-x64" ;;
     *)
       echo "Unsupported macOS architecture: $host_architecture" >&2
       exit 2
@@ -59,12 +58,8 @@ case "$runtime" in
     python_architecture="aarch64"
     expected_host_architecture="arm64"
     ;;
-  osx-x64)
-    python_architecture="x86_64"
-    expected_host_architecture="x86_64"
-    ;;
   *)
-    echo "Runtime must be osx-arm64 or osx-x64: $runtime" >&2
+    echo "Runtime must be osx-arm64: $runtime" >&2
     exit 2
     ;;
 esac
