@@ -197,4 +197,4 @@ DOC2MD_RUN_SAMPLE_TESTS=1 \
 
 Set `DOC2MD_SAMPLE_TEST_CLI` and `DOC2MD_SAMPLE_TEST_TESSDATA` to test an installer-staged CLI and OCR models. Release CI sets both variables and validates `example-cv.docx`, `examples-download.pdf`, and `example-ebook.pdf` against the packaged application.
 
-Release CI builds and smoke-tests the complete Windows x64, macOS Apple Silicon, and macOS Intel installers before attaching them to the same GitHub release.
+Release CI builds and smoke-tests the Windows x64 installer and publishes it to GitHub. Push a release tag such as `v1.5.2`, or manually run the workflow on that tag. The tag determines the installer and release version.

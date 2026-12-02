@@ -504,10 +504,23 @@ internal static class Cli
     /// <returns>The discovered LibreOffice executable path.</returns>
     private static string ResolveLibreOfficePath()
     {
-        return ApplicationPaths.LibreOfficeExecutableCandidates().FirstOrDefault(File.Exists)
+        var executable = ApplicationPaths.LibreOfficeExecutableCandidates().FirstOrDefault(File.Exists)
             ?? throw new FileNotFoundException(
                 "LibreOffice is required by DOC2MD but was not detected. Install LibreOffice or set " +
                 "DOC2MD_SOFFICE_PATH to the soffice executable or LibreOffice installation root.");
+
+        if (OperatingSystem.IsWindows()
+            && string.Equals(Path.GetFileName(executable), "soffice.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // The GUI launcher can wait for Enter after printing the version in its own console.
+            var consoleLauncher = Path.ChangeExtension(executable, ".com");
+            if (File.Exists(consoleLauncher))
+            {
+                return consoleLauncher;
+            }
+        }
+
+        return executable;
     }
 
     private static async Task<string> RequireLibreOfficeAsync()
