@@ -2,19 +2,48 @@
 
 import unittest
 
+import requests
+
 from markitdown.converters._youtube_converter import YouTubeConverter
 
 
-class _PermanentTranscriptError(Exception):
+class YouTubeRequestFailed(Exception):
     pass
 
 
-_PermanentTranscriptError.__name__ = "TranscriptsDisabled"
+def _http_error(status: int) -> requests.exceptions.HTTPError:
+    response = requests.Response()
+    response.status_code = status
+    return requests.exceptions.HTTPError(f"{status} error", response=response)
+
+
+def _wrapped_http_error(status: int) -> Exception:
+    try:
+        try:
+            raise _http_error(status)
+        except requests.exceptions.HTTPError:
+            raise YouTubeRequestFailed("request failed")
+    except YouTubeRequestFailed as exc:
+        return exc
 
 
 class YouTubeRetryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.converter = YouTubeConverter()
+
+    def _count_attempts(self, error: Exception) -> int:
+        attempts = 0
+
+        def fail() -> str:
+            nonlocal attempts
+            attempts += 1
+            raise error
+
+        with self.assertRaises(type(error)) as raised:
+            self.converter._retry_operation(fail, retries=3, delay=0)
+
+        self.assertIs(error, raised.exception)
+        return attempts
 
     def test_retries_transient_errors_then_returns_result(self) -> None:
         attempts = {"count": 0}
@@ -30,26 +59,28 @@ class YouTubeRetryTests(unittest.TestCase):
         self.assertEqual("ok", result)
         self.assertEqual(3, attempts["count"])
 
-    def test_does_not_retry_permanent_transcript_errors(self) -> None:
-        attempts = {"count": 0}
+    def test_retries_transient_network_and_http_errors(self) -> None:
+        for error in (
+            ConnectionError("reset"),
+            requests.exceptions.ConnectionError("reset"),
+            requests.exceptions.ReadTimeout("slow"),
+            _http_error(429),
+            _wrapped_http_error(503),
+        ):
+            with self.subTest(error=type(error).__name__):
+                self.assertEqual(3, self._count_attempts(error))
 
-        def missing() -> str:
-            attempts["count"] += 1
-            raise _PermanentTranscriptError("no captions")
-
-        with self.assertRaises(_PermanentTranscriptError):
-            self.converter._retry_operation(missing, retries=3, delay=0)
-
-        self.assertEqual(1, attempts["count"])
-
-    def test_reraises_the_last_transient_error(self) -> None:
-        def always_fails() -> str:
-            raise ConnectionError("reset")
-
-        with self.assertRaises(ConnectionError) as raised:
-            self.converter._retry_operation(always_fails, retries=3, delay=0)
-
-        self.assertEqual("reset", str(raised.exception))
+    def test_does_not_retry_permanent_or_unknown_errors(self) -> None:
+        for error in (
+            ValueError("unknown"),
+            requests.exceptions.InvalidURL("bad url"),
+            requests.exceptions.SSLError("bad certificate"),
+            _http_error(404),
+            _wrapped_http_error(404),
+            YouTubeRequestFailed("no status"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                self.assertEqual(1, self._count_attempts(error))
 
 
 if __name__ == "__main__":

@@ -431,12 +431,6 @@ internal static class DocumentConversion
 
             for (var i = 0; i < parts.Count; i++)
             {
-                if (i > 0 && options.AzureTier == AzureDocumentIntelligenceTier.FreeF0)
-                {
-                    // Free-tier analyze requests are limited to one transaction per second.
-                    await Task.Delay(AzureTransientRetry.GetPollDelay(options.AzureTier));
-                }
-
                 var part = parts[i];
                 var content = await AnalyzeAzurePdfPartAsync(client, part.FilePath, options);
 
@@ -496,45 +490,9 @@ internal static class DocumentConversion
 
         // Start the long-running analysis, then poll with a tier-aware interval so F0 is not throttled
         // by the SDK's immediate first status request after WaitUntil.Completed.
-        return await AzureTransientRetry.ExecuteAsync(async () =>
-        {
-            var operation = await client.AnalyzeDocumentAsync(WaitUntil.Started, analyzeOptions);
-            await WaitForAzureAnalyzeCompletionAsync(operation, options.AzureTier);
-            if (!operation.HasValue)
-            {
-                throw new InvalidOperationException(
-                    "Azure Document Intelligence completed without returning an analysis result.");
-            }
-
-            return operation.Value.Content ?? string.Empty;
-        });
-    }
-
-    /// <summary>
-    /// Polls an Azure analysis operation until it completes, retrying transient poll failures.
-    /// </summary>
-    /// <param name="operation">The started Document Intelligence operation.</param>
-    /// <param name="tier">The Azure tier that determines the polling interval.</param>
-    private static async Task WaitForAzureAnalyzeCompletionAsync(
-        Operation<AnalyzeResult> operation,
-        AzureDocumentIntelligenceTier tier)
-    {
-        var pollDelay = AzureTransientRetry.GetPollDelay(tier);
-        await Task.Delay(pollDelay);
-
-        while (!operation.HasCompleted)
-        {
-            await AzureTransientRetry.ExecuteAsync(async () =>
-            {
-                await operation.UpdateStatusAsync();
-                return true;
-            });
-
-            if (!operation.HasCompleted)
-            {
-                await Task.Delay(pollDelay);
-            }
-        }
+        var operation = await client.AnalyzeDocumentAsync(WaitUntil.Started, analyzeOptions);
+        var result = await AzureTransientRetry.WaitForCompletionAsync(operation, options.AzureTier);
+        return result.Content ?? string.Empty;
     }
 
     /// <summary>
@@ -557,18 +515,11 @@ internal static class DocumentConversion
     }
 
     /// <summary>
-    /// Builds Document Intelligence client options with exponential retry for transient HTTP failures.
+    /// Builds Document Intelligence client options that use <see cref="AzureTransientRetry"/> as the only retry policy.
     /// </summary>
     /// <returns>The configured client options.</returns>
-    private static DocumentIntelligenceClientOptions CreateDocumentIntelligenceClientOptions()
-    {
-        var clientOptions = new DocumentIntelligenceClientOptions();
-        clientOptions.Retry.Mode = RetryMode.Exponential;
-        clientOptions.Retry.MaxRetries = 5;
-        clientOptions.Retry.Delay = TimeSpan.FromSeconds(1);
-        clientOptions.Retry.MaxDelay = TimeSpan.FromSeconds(16);
-        return clientOptions;
-    }
+    internal static DocumentIntelligenceClientOptions CreateDocumentIntelligenceClientOptions() =>
+        new() { RetryPolicy = new AzureTransientRetry() };
 
     /// <summary>
     /// Produces source-page-ordered PDF parts that satisfy configured page and size limits.

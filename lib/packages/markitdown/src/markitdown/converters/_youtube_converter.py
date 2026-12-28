@@ -2,6 +2,7 @@ import json
 import time
 import re
 import bs4
+import requests
 from typing import Any, BinaryIO, Dict, List, Union
 from urllib.parse import parse_qs, urlparse, unquote
 
@@ -225,35 +226,35 @@ class YouTubeConverter(DocumentConverter):
 
     def _is_transient_transcript_error(self, exc: BaseException) -> bool:
         """Return True when a transcript fetch failure is worth retrying."""
-        permanent_names = {
-            "TranscriptsDisabled",
-            "NoTranscriptFound",
-            "VideoUnavailable",
-            "VideoUnplayable",
-            "AgeRestricted",
-            "InvalidVideoId",
-            "NotTranslatable",
-            "TranslationLanguageNotAvailable",
-            "PoTokenRequired",
-            "FailedToCreateConsentCookie",
-            "IpBlocked",
-        }
-        if type(exc).__name__ in permanent_names:
+        if type(exc).__name__ == "YouTubeRequestFailed":
+            # youtube-transcript-api raises this inside an except block, keeping
+            # the original HTTP error as the implicit context.
+            wrapped = exc.__cause__ or exc.__context__
+            return isinstance(wrapped, requests.exceptions.HTTPError) and (
+                self._is_transient_http_error(wrapped)
+            )
+
+        if isinstance(exc, requests.exceptions.HTTPError):
+            return self._is_transient_http_error(exc)
+
+        if isinstance(exc, requests.exceptions.SSLError):
             return False
 
-        if isinstance(exc, (TimeoutError, ConnectionError)):
-            return True
+        return isinstance(
+            exc,
+            (
+                TimeoutError,
+                ConnectionError,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError,
+            ),
+        )
 
-        transient_names = {
-            "YouTubeRequestFailed",
-            "RequestBlocked",
-            "CouldNotRetrieveTranscript",
-        }
-        if type(exc).__name__ in transient_names:
-            return True
-
-        module = type(exc).__module__ or ""
-        return module.startswith("requests") or module.startswith("urllib3")
+    @staticmethod
+    def _is_transient_http_error(exc: requests.exceptions.HTTPError) -> bool:
+        status = getattr(exc.response, "status_code", None)
+        return status in (408, 429, 500, 502, 503, 504)
 
     def _retry_operation(self, operation, retries=3, delay=2):
         """Retries a transcript fetch when the failure looks transient."""

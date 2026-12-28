@@ -40,7 +40,7 @@ public sealed class ProcessOutputTests
         {
             startInfo.FileName = "/bin/sh";
             startInfo.ArgumentList.Add("-c");
-            startInfo.ArgumentList.Add("python3 -c \"import sys; sys.stderr.write('e'*200000); sys.stdout.write('ok')\"");
+            startInfo.ArgumentList.Add("printf '%0200000d' 0 >&2; printf ok");
         }
 
         return new Process { StartInfo = startInfo };
