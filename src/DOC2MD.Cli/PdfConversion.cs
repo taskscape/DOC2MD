@@ -488,9 +488,11 @@ internal static class DocumentConversion
             analyzeOptions.Locale = options.AzureLocale;
         }
 
-        // Waiting here keeps the CLI contract synchronous from the caller's perspective: success means output is complete.
-        var operation = await client.AnalyzeDocumentAsync(WaitUntil.Completed, analyzeOptions);
-        return operation.Value.Content ?? string.Empty;
+        // Start the long-running analysis, then poll with a tier-aware interval so F0 is not throttled
+        // by the SDK's immediate first status request after WaitUntil.Completed.
+        var operation = await client.AnalyzeDocumentAsync(WaitUntil.Started, analyzeOptions);
+        var result = await AzureTransientRetry.WaitForCompletionAsync(operation, options.AzureTier);
+        return result.Content ?? string.Empty;
     }
 
     /// <summary>
@@ -502,14 +504,22 @@ internal static class DocumentConversion
     {
         // The endpoint is validated while options are created, so null-forgiving use is safe at this boundary.
         var endpoint = new Uri(options.AzureEndpoint!);
+        var clientOptions = CreateDocumentIntelligenceClientOptions();
         if (!string.IsNullOrWhiteSpace(options.AzureKey))
         {
-            return new DocumentIntelligenceClient(endpoint, new AzureKeyCredential(options.AzureKey));
+            return new DocumentIntelligenceClient(endpoint, new AzureKeyCredential(options.AzureKey), clientOptions);
         }
 
         TokenCredential credential = new DefaultAzureCredential();
-        return new DocumentIntelligenceClient(endpoint, credential);
+        return new DocumentIntelligenceClient(endpoint, credential, clientOptions);
     }
+
+    /// <summary>
+    /// Builds Document Intelligence client options that use <see cref="AzureTransientRetry"/> as the only retry policy.
+    /// </summary>
+    /// <returns>The configured client options.</returns>
+    internal static DocumentIntelligenceClientOptions CreateDocumentIntelligenceClientOptions() =>
+        new() { RetryPolicy = new AzureTransientRetry() };
 
     /// <summary>
     /// Produces source-page-ordered PDF parts that satisfy configured page and size limits.

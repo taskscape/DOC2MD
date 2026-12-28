@@ -2,6 +2,7 @@ import json
 import time
 import re
 import bs4
+import requests
 from typing import Any, BinaryIO, Dict, List, Union
 from urllib.parse import parse_qs, urlparse, unquote
 
@@ -223,16 +224,51 @@ class YouTubeConverter(DocumentConverter):
                     return result
         return None
 
+    def _is_transient_transcript_error(self, exc: BaseException) -> bool:
+        """Return True when a transcript fetch failure is worth retrying."""
+        if type(exc).__name__ == "YouTubeRequestFailed":
+            # youtube-transcript-api raises this inside an except block, keeping
+            # the original HTTP error as the implicit context.
+            wrapped = exc.__cause__ or exc.__context__
+            return isinstance(wrapped, requests.exceptions.HTTPError) and (
+                self._is_transient_http_error(wrapped)
+            )
+
+        if isinstance(exc, requests.exceptions.HTTPError):
+            return self._is_transient_http_error(exc)
+
+        if isinstance(exc, requests.exceptions.SSLError):
+            return False
+
+        return isinstance(
+            exc,
+            (
+                TimeoutError,
+                ConnectionError,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError,
+            ),
+        )
+
+    @staticmethod
+    def _is_transient_http_error(exc: requests.exceptions.HTTPError) -> bool:
+        status = getattr(exc.response, "status_code", None)
+        return status in (408, 429, 500, 502, 503, 504)
+
     def _retry_operation(self, operation, retries=3, delay=2):
-        """Retries the operation if it fails."""
-        attempt = 0
-        while attempt < retries:
+        """Retries a transcript fetch when the failure looks transient."""
+        last_error: Exception | None = None
+        for attempt in range(retries):
             try:
-                return operation()  # Attempt the operation
-            except Exception as e:
-                print(f"Attempt {attempt + 1} failed: {e}")
+                return operation()
+            except Exception as exc:
+                if not self._is_transient_transcript_error(exc):
+                    raise
+                last_error = exc
+                print(f"Attempt {attempt + 1} failed: {exc}")
                 if attempt < retries - 1:
-                    time.sleep(delay)  # Wait before retrying
-                attempt += 1
-        # If all attempts fail, raise the last exception
-        raise Exception(f"Operation failed after {retries} attempts.")
+                    time.sleep(delay * (2**attempt))
+        if last_error is None:
+            raise RuntimeError("Transcript retry completed without a result or error.")
+        raise last_error

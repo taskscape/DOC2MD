@@ -194,11 +194,11 @@ internal static class CliRunner
         }
 
         process.Start();
-        // Drain both redirected streams before waiting to prevent a full pipe from blocking the CLI.
-        var stdout = await process.StandardOutput.ReadToEndAsync();
-        var stderr = await process.StandardError.ReadToEndAsync();
+        // Drain both redirected streams concurrently so a full pipe cannot block the CLI.
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
-        return new CliResult(process.ExitCode, stdout, stderr);
+        return new CliResult(process.ExitCode, await stdoutTask, await stderrTask);
     }
 
     /// <summary>
