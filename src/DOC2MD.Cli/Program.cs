@@ -713,10 +713,7 @@ internal static class Cli
             }
 
             process.Start();
-            // Read both redirected streams before waiting so a full pipe cannot deadlock the child process.
-            var stdout = await process.StandardOutput.ReadToEndAsync();
-            var stderr = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
+            var (stdout, stderr) = await ProcessOutput.ReadAllAsync(process);
             return (process.ExitCode, stdout, stderr);
         }
         catch (System.ComponentModel.Win32Exception ex)

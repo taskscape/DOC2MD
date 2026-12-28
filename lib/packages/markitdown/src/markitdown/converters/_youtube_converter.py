@@ -223,16 +223,51 @@ class YouTubeConverter(DocumentConverter):
                     return result
         return None
 
+    def _is_transient_transcript_error(self, exc: BaseException) -> bool:
+        """Return True when a transcript fetch failure is worth retrying."""
+        permanent_names = {
+            "TranscriptsDisabled",
+            "NoTranscriptFound",
+            "VideoUnavailable",
+            "VideoUnplayable",
+            "AgeRestricted",
+            "InvalidVideoId",
+            "NotTranslatable",
+            "TranslationLanguageNotAvailable",
+            "PoTokenRequired",
+            "FailedToCreateConsentCookie",
+            "IpBlocked",
+        }
+        if type(exc).__name__ in permanent_names:
+            return False
+
+        if isinstance(exc, (TimeoutError, ConnectionError)):
+            return True
+
+        transient_names = {
+            "YouTubeRequestFailed",
+            "RequestBlocked",
+            "CouldNotRetrieveTranscript",
+        }
+        if type(exc).__name__ in transient_names:
+            return True
+
+        module = type(exc).__module__ or ""
+        return module.startswith("requests") or module.startswith("urllib3")
+
     def _retry_operation(self, operation, retries=3, delay=2):
-        """Retries the operation if it fails."""
-        attempt = 0
-        while attempt < retries:
+        """Retries a transcript fetch when the failure looks transient."""
+        last_error: Exception | None = None
+        for attempt in range(retries):
             try:
-                return operation()  # Attempt the operation
-            except Exception as e:
-                print(f"Attempt {attempt + 1} failed: {e}")
+                return operation()
+            except Exception as exc:
+                if not self._is_transient_transcript_error(exc):
+                    raise
+                last_error = exc
+                print(f"Attempt {attempt + 1} failed: {exc}")
                 if attempt < retries - 1:
-                    time.sleep(delay)  # Wait before retrying
-                attempt += 1
-        # If all attempts fail, raise the last exception
-        raise Exception(f"Operation failed after {retries} attempts.")
+                    time.sleep(delay * (2**attempt))
+        if last_error is None:
+            raise RuntimeError("Transcript retry completed without a result or error.")
+        raise last_error

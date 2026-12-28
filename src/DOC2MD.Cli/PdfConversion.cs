@@ -431,6 +431,12 @@ internal static class DocumentConversion
 
             for (var i = 0; i < parts.Count; i++)
             {
+                if (i > 0 && options.AzureTier == AzureDocumentIntelligenceTier.FreeF0)
+                {
+                    // Free-tier analyze requests are limited to one transaction per second.
+                    await Task.Delay(AzureTransientRetry.GetPollDelay(options.AzureTier));
+                }
+
                 var part = parts[i];
                 var content = await AnalyzeAzurePdfPartAsync(client, part.FilePath, options);
 
@@ -488,9 +494,47 @@ internal static class DocumentConversion
             analyzeOptions.Locale = options.AzureLocale;
         }
 
-        // Waiting here keeps the CLI contract synchronous from the caller's perspective: success means output is complete.
-        var operation = await client.AnalyzeDocumentAsync(WaitUntil.Completed, analyzeOptions);
-        return operation.Value.Content ?? string.Empty;
+        // Start the long-running analysis, then poll with a tier-aware interval so F0 is not throttled
+        // by the SDK's immediate first status request after WaitUntil.Completed.
+        return await AzureTransientRetry.ExecuteAsync(async () =>
+        {
+            var operation = await client.AnalyzeDocumentAsync(WaitUntil.Started, analyzeOptions);
+            await WaitForAzureAnalyzeCompletionAsync(operation, options.AzureTier);
+            if (!operation.HasValue)
+            {
+                throw new InvalidOperationException(
+                    "Azure Document Intelligence completed without returning an analysis result.");
+            }
+
+            return operation.Value.Content ?? string.Empty;
+        });
+    }
+
+    /// <summary>
+    /// Polls an Azure analysis operation until it completes, retrying transient poll failures.
+    /// </summary>
+    /// <param name="operation">The started Document Intelligence operation.</param>
+    /// <param name="tier">The Azure tier that determines the polling interval.</param>
+    private static async Task WaitForAzureAnalyzeCompletionAsync(
+        Operation<AnalyzeResult> operation,
+        AzureDocumentIntelligenceTier tier)
+    {
+        var pollDelay = AzureTransientRetry.GetPollDelay(tier);
+        await Task.Delay(pollDelay);
+
+        while (!operation.HasCompleted)
+        {
+            await AzureTransientRetry.ExecuteAsync(async () =>
+            {
+                await operation.UpdateStatusAsync();
+                return true;
+            });
+
+            if (!operation.HasCompleted)
+            {
+                await Task.Delay(pollDelay);
+            }
+        }
     }
 
     /// <summary>
@@ -502,13 +546,28 @@ internal static class DocumentConversion
     {
         // The endpoint is validated while options are created, so null-forgiving use is safe at this boundary.
         var endpoint = new Uri(options.AzureEndpoint!);
+        var clientOptions = CreateDocumentIntelligenceClientOptions();
         if (!string.IsNullOrWhiteSpace(options.AzureKey))
         {
-            return new DocumentIntelligenceClient(endpoint, new AzureKeyCredential(options.AzureKey));
+            return new DocumentIntelligenceClient(endpoint, new AzureKeyCredential(options.AzureKey), clientOptions);
         }
 
         TokenCredential credential = new DefaultAzureCredential();
-        return new DocumentIntelligenceClient(endpoint, credential);
+        return new DocumentIntelligenceClient(endpoint, credential, clientOptions);
+    }
+
+    /// <summary>
+    /// Builds Document Intelligence client options with exponential retry for transient HTTP failures.
+    /// </summary>
+    /// <returns>The configured client options.</returns>
+    private static DocumentIntelligenceClientOptions CreateDocumentIntelligenceClientOptions()
+    {
+        var clientOptions = new DocumentIntelligenceClientOptions();
+        clientOptions.Retry.Mode = RetryMode.Exponential;
+        clientOptions.Retry.MaxRetries = 5;
+        clientOptions.Retry.Delay = TimeSpan.FromSeconds(1);
+        clientOptions.Retry.MaxDelay = TimeSpan.FromSeconds(16);
+        return clientOptions;
     }
 
     /// <summary>
